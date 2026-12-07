@@ -1007,8 +1007,9 @@ function viewTeam(p){const mem=membersOf(p.id),cp=canPlan(p.id);
    <td>${cp?`<input type="checkbox" data-madmin="${m.id}" ${(m.is_admin&&m.role!=="vendor")||m.role==="pm"||m.role==="head"?"checked":""} ${m.role==="pm"||m.role==="head"?"disabled title='PMs and Heads can always edit'":m.role==="vendor"?"disabled title='Vendors update their own tasks only'":""} aria-label="Admin">`:(m.is_admin||m.role==="pm"||m.role==="head"?"Yes":"No")}</td>
    <td>${m.phone?`<a href="tel:${h(m.phone)}">${h(m.phone)}</a>`:""}</td><td>${h(m.company)}</td>
    <td><div class="row" style="gap:6px;flex-wrap:nowrap">${B.mode==="firebase"&&S.admin?`<button class="btn sm" data-act="signin" data-id="${h(m.email)}">Sign-in</button>`:`<button class="btn sm" data-act="invite" data-id="${m.id}">Invite</button>`}${B.mode==="folder"&&S.admin&&B.hasPin(m.email)&&m.email!==S.me.email?`<button class="btn sm" data-act="reset-pin" data-id="${h(m.email)}">Reset PIN</button>`:""}${cp&&m.email!==S.me.email&&(m.role!=="head"||canHead(p.id))?`<button class="btn sm danger" data-act="del-member" data-id="${m.id}">Remove</button>`:""}</div></td></tr>`).join("")}</tbody></table></div>
-  ${cp?`<form id="memberForm" class="panel" style="padding:14px 16px;margin-top:14px"><h2>Add someone to this project</h2><div class="fgrid">
-   <label class="f">Email<input id="m-email" type="email" required placeholder="name@company.com" autocomplete="off"></label><label class="f">Name<input id="m-name" required></label>
+  ${cp?knownPanel(p):""}
+  ${cp?`<form id="memberForm" class="panel" style="padding:14px 16px;margin-top:14px"><h2>Add someone new</h2><div class="fgrid">
+   <label class="f">Email<input id="m-email" type="email" required placeholder="name@company.com" autocomplete="off" list="kp-emails"></label><datalist id="kp-emails">${knownPeople(p.id).map(k=>`<option value="${h(k.email)}">${h(k.name||"")}</option>`).join("")}</datalist><label class="f">Name<input id="m-name" required></label>
    <label class="f">Role<select id="m-role">${RK.filter(r=>r!=="head"||canHead(p.id)).map(r=>`<option value="${r}">${ROLES[r]}</option>`).join("")}${S.admin?`<option value="admin">Admin (sees and does everything)</option>`:""}</select></label><label class="f">Phone<input id="m-phone" type="tel"></label>
    <label class="f">Company<input id="m-company" placeholder="e.g. Shree Interiors"></label><label class="f">&nbsp;<span class="chk"><label><input type="checkbox" id="m-admin"> Can edit the plan and team</label></span></label></div>
    <div class="row" style="margin-top:12px"><button class="btn pri">Add to project</button><span class="sub">${B.mode==="firebase"&&!S.admin?"Then ask your Admin to set up their sign-in (password or mobile).":"Next you can set up their sign-in and send the invite."}</span></div></form>`:`<p class="sub">Only PMs, Heads and project admins can change the team.</p>`}`}
@@ -1404,6 +1405,11 @@ document.addEventListener("click",async ev=>{
     case"invite":inviteModal(S.members.find(m=>m.id===id));return;
     case"login-phone":renderLogin("phone");return;
     case"signin":signinModal(id);return;
+    case"kp-add":{const pid=UI.pid,em=document.getElementById("kp-person").value,role=document.getElementById("kp-role").value,src=knownPeople(pid).find(k=>k.email===em);if(!src)return;
+      await act(async()=>{await addKnown(pid,src,role)},(src.name||em)+" added");return}
+    case"kp-copy":{const pid=UI.pid,from=document.getElementById("kp-proj").value,fp=P(from);const on=new Set(membersOf(pid).map(m=>m.email));const list=membersOf(from).filter(m=>!on.has(m.email));if(!list.length)return;
+      confirmBox(`Add <b>${list.length}</b> ${list.length===1?"person":"people"} from <b>${h(fp?fp.name:"that project")}</b> to this project with the same roles?<div class="sub" style="margin-top:6px">${list.map(m=>h((m.name||m.email)+" · "+(ROLES[m.role]||m.role))).join("<br>")}</div>`,"Copy team",async()=>{
+        let n=0;await act(async()=>{for(const m of list){if(await addKnown(pid,m,m.role))n++}},null);toast(`${n} added to the team`,"They keep the same sign-in.","info")});return}
     case"reset-pin":confirmBox(`Remove the PIN for <b>${h(id)}</b>? They can set a new one in Settings after opening SiteLine.`,"Reset PIN",async()=>{await act(()=>B.resetPin(id),"PIN removed")});return;
     case"del-member":{const m=S.members.find(x=>x.id===id),mp=P(m.project_id);confirmBox(`Remove <b>${h(m.name||m.email)}</b> (${h(ROLES[m.role])}) from ${h(mp?mp.name:"this project")}? They will lose access straight away.`,"Remove",async()=>{await act(async()=>{await B.del("project_members",id);await logAct(m.project_id,`removed ${m.name||m.email} (${ROLES[m.role]}) from the team`)},"Removed")},true);return}
     case"del-admin":confirmBox(`Remove <b>${h(id)}</b> as Admin? They keep access to the projects they're a member of.`,"Remove",async()=>{await act(()=>B.delBy("app_admins","email",id))},true);return;
@@ -1453,6 +1459,27 @@ document.addEventListener("dragstart",e=>{const c=e.target.closest&&e.target.clo
 document.addEventListener("dragend",e=>{document.querySelectorAll(".dragging").forEach(x=>x.classList.remove("dragging"));document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"))});
 document.addEventListener("dragover",e=>{const col=e.target.closest&&e.target.closest("[data-drop]");if(!col)return;e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over")});
 document.addEventListener("drop",e=>{const col=e.target.closest&&e.target.closest("[data-drop]");if(!col)return;e.preventDefault();col.classList.remove("over");const id=e.dataTransfer.getData("text/plain");if(id)moveTask(id,col.dataset.drop)});
+
+/* ================= reuse people from other projects ================= */
+function knownPeople(pid){const on=new Set(membersOf(pid).map(m=>m.email)),by=new Map();
+  for(const m of S.members){if(m.project_id===pid||on.has(m.email))continue;const o=by.get(m.email);if(!o||String(m.created_at||"")>String(o.created_at||""))by.set(m.email,m)}
+  return [...by.values()].sort((a,b)=>(a.name||a.email).localeCompare(b.name||b.email))}
+function copyableProjects(pid){const on=new Set(membersOf(pid).map(m=>m.email));return S.projects.filter(x=>x.id!==pid&&membersOf(x.id).some(m=>!on.has(m.email)))}
+function knownPanel(p){const kp=knownPeople(p.id);if(!kp.length)return"";const roles=RK.filter(r=>r!=="head"||canHead(p.id)),cps=copyableProjects(p.id);
+  return`<div class="panel" style="padding:14px 16px;margin-top:14px"><h2>Add people from your other projects</h2>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px"><select id="kp-person" class="inp" style="width:auto;flex:2;min-width:220px" aria-label="Person">${kp.map(k=>`<option value="${h(k.email)}" data-role="${h(k.role)}">${h(k.name||k.email)} · ${h(ROLES[k.role]||k.role)}${k.company?" · "+h(k.company):""}</option>`).join("")}</select>
+   <select id="kp-role" class="inp" style="width:auto;flex:1;min-width:160px" aria-label="Role on this project">${roles.map(r=>`<option value="${r}" ${r===(roles.includes(kp[0].role)?kp[0].role:"vendor")?"selected":""}>${ROLES[r]}</option>`).join("")}</select>
+   <button type="button" class="btn pri" data-act="kp-add">Add</button></div>
+   ${cps.length?`<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><span class="sub" style="align-self:center">Or copy a whole team from</span><select id="kp-proj" class="inp" style="width:auto;flex:2;min-width:220px" aria-label="Project to copy the team from">${cps.map(x=>`<option value="${x.id}">${h(x.name)}${x.code?" · "+h(x.code):""}</option>`).join("")}</select><button type="button" class="btn" data-act="kp-copy">Copy team</button></div>`:""}
+   <div class="sub" style="margin-top:8px">They keep the same sign-in, so there's nothing to set up again.</div></div>`}
+async function addKnown(pid,src,role,quiet){const email=src.email;if(membersOf(pid).some(m=>m.email===email))return false;
+  if(role==="head"&&!canHead(pid))role="pm";
+  const row={project_id:pid,email,name:src.name||"",role,phone:src.phone||"",company:src.company||"",is_admin:role!=="vendor"&&!!src.is_admin&&!(src.role==="pm"||src.role==="head")?true:false};
+  await B.ins("project_members",row);await logAct(pid,`added ${row.name||email} as ${ROLES[role]}`);
+  await notify(pid,[email],{kind:"invite",title:`You've been added to ${P(pid).name}`,body:`${myName()} added you as ${ROLES[role]}. Sign in at ${appLink()} with ${email}.`,link:{pid}});return true}
+document.addEventListener("change",e=>{const t=e.target;if(!t)return;
+  if(t.id==="kp-person"){const o=t.selectedOptions[0],r=document.getElementById("kp-role");if(o&&r&&[...r.options].some(x=>x.value===o.dataset.role))r.value=o.dataset.role}
+  if(t.id==="m-email"&&UI.pid){const k=knownPeople(UI.pid).find(x=>x.email===t.value.trim().toLowerCase());if(k){const set=(id,v)=>{const el=document.getElementById(id);if(el&&!el.value)el.value=v||""};set("m-name",k.name);set("m-phone",k.phone);set("m-company",k.company);const r=document.getElementById("m-role");if(r&&[...r.options].some(x=>x.value===k.role))r.value=k.role}}});
 
 /* ================= sign-in setup (firebase) ================= */
 function normPhone(v){let d=String(v||"").replace(/[^\d+]/g,"");if(d.startsWith("+"))return/^\+\d{8,15}$/.test(d)?d:"";d=d.replace(/^0+/,"");if(d.length===10)return"+91"+d;if(d.length===12&&d.startsWith("91"))return"+"+d;return""}
